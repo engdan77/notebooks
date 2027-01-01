@@ -99,7 +99,8 @@ def imports_and_global_funcs(logger, mo, running_locally):
 
 
     async def async_get(loc):
-        r = await pyodide.http.pyfetch(loc)
+        url = str(loc)
+        r = await pyodide.http.pyfetch(url)
         c = await r.bytes()
         logger.info(f'Laddade ned {loc} med storleken {len(c)} bytes')
         return c
