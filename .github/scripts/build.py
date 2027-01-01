@@ -14,17 +14,16 @@ The exported files will be placed in the specified output directory (default: _s
 # /// script
 # requires-python = ">=3.12"
 # dependencies = [
-#     "jinja2==3.1.3",
 #     "fire==0.7.0",
 #     "loguru==0.7.0"
 # ]
 # ///
 
+import html
 import subprocess
 from typing import List, Union
 from pathlib import Path
 
-import jinja2
 import fire
 
 from loguru import logger
@@ -48,8 +47,8 @@ def _export_html_wasm(notebook_path: Path, output_dir: Path, as_app: bool = Fals
     # Convert .py extension to .html for the output file
     output_path: Path = notebook_path.with_suffix(".html")
 
-    # Base command for marimo export
-    cmd: List[str] = ["uvx", "marimo", "export", "html-wasm", "--sandbox"]
+    # Exporting without execution does not need an isolated notebook environment.
+    cmd: List[str] = ["uvx", "marimo@latest", "export", "html-wasm", "--no-sandbox"]
 
     # Configure export mode based on whether it's an app or a notebook
     if as_app:
@@ -70,6 +69,9 @@ def _export_html_wasm(notebook_path: Path, output_dir: Path, as_app: bool = Fals
         # Run marimo export command
         logger.debug(f"Running command: {cmd}")
         subprocess.run(cmd, capture_output=True, text=True, check=True)
+        if not output_file.is_file():
+            logger.error(f"Export command did not create {output_file}")
+            return False
         logger.info(f"Successfully exported {notebook_path}")
         return True
     except subprocess.CalledProcessError as e:
@@ -83,54 +85,43 @@ def _export_html_wasm(notebook_path: Path, output_dir: Path, as_app: bool = Fals
         return False
 
 
-def _generate_index(output_dir: Path, template_file: Path, notebooks_data: List[dict] | None = None, apps_data: List[dict] | None = None) -> None:
-    """Generate an index.html file that lists all the notebooks.
-
-    This function creates an HTML index page that displays links to all the exported
-    notebooks. The index page includes the marimo logo and displays each notebook
-    with a formatted title and a link to open it.
-
-    Args:
-        notebooks_data (List[dict]): List of dictionaries with data for notebooks
-        apps_data (List[dict]): List of dictionaries with data for apps
-        output_dir (Path): Directory where the index.html file will be saved
-        template_file (Path, optional): Path to the template file. If None, uses the default template.
-
-    Returns:
-        None
-    """
+def _generate_index(output_dir: Path, notebooks_data: List[dict] | None = None, apps_data: List[dict] | None = None) -> None:
+    """Generate an index.html page for the exported notebooks and apps."""
     logger.info("Generating index.html")
 
-    # Create the full path for the index.html file
-    index_path: Path = output_dir / "index.html"
-
-    # Ensure the output directory exists
+    index_path = output_dir / "index.html"
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    try:
-        # Set up Jinja2 environment and load template
-        template_dir = template_file.parent
-        template_name = template_file.name
-        env = jinja2.Environment(
-            loader=jinja2.FileSystemLoader(template_dir),
-            autoescape=jinja2.select_autoescape(["html", "xml"])
+    sections = []
+    for title, entries in (("Apps", apps_data or []), ("Notebooks", notebooks_data or [])):
+        if not entries:
+            continue
+        links = "\n".join(
+            f'<li><a href="{html.escape(entry["html_path"], quote=True)}">{html.escape(entry["display_name"])}</a></li>'
+            for entry in entries
         )
-        template = env.get_template(template_name)
+        sections.append(f"<section><h2>{title}</h2><ul>{links}</ul></section>")
 
-        # Render the template with notebook and app data
-        rendered_html = template.render(notebooks=notebooks_data, apps=apps_data)
-
-        # Write the rendered HTML to the index.html file
-        with open(index_path, "w") as f:
-            f.write(rendered_html)
-        logger.info(f"Successfully generated index.html at {index_path}")
-
-    except IOError as e:
-        # Handle file I/O errors
-        logger.error(f"Error generating index.html: {e}")
-    except jinja2.exceptions.TemplateError as e:
-        # Handle template errors
-        logger.error(f"Error rendering template: {e}")
+    document = (
+        "<!doctype html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '  <meta charset="utf-8">\n'
+        '  <meta name="viewport" content="width=device-width, initial-scale=1">\n'
+        "  <title>Marimo notebooks</title>\n"
+        "  <style>\n"
+        "    body { font: 1rem/1.5 system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }\n"
+        "    section { margin-block: 1.5rem; }\n"
+        "    li { margin-block: .5rem; }\n"
+        "  </style>\n"
+        "</head>\n"
+        "<body>\n"
+        "  <h1>Marimo notebooks</h1>\n"
+        + "\n".join(sections)
+        + "\n</body>\n</html>\n"
+    )
+    index_path.write_text(document, encoding="utf-8")
+    logger.info(f"Successfully generated index.html at {index_path}")
 
 
 def _export(folder: Path, output_dir: Path, as_app: bool=False) -> List[dict]:
@@ -162,23 +153,24 @@ def _export(folder: Path, output_dir: Path, as_app: bool=False) -> List[dict]:
         logger.warning(f"No notebooks found in {folder}!")
         return []
 
-    # For each successfully exported notebook, add its data to the notebook_data list
-    notebook_data = [
-        {
-            "display_name": (nb.stem.replace("_", " ").title()),
-            "html_path": str(nb.with_suffix(".html")),
-        }
-        for nb in notebooks
-        if _export_html_wasm(nb, output_dir, as_app=as_app)
-    ]
+    notebook_data = []
+    failed_notebooks = []
+    for nb in notebooks:
+        if _export_html_wasm(nb, output_dir, as_app=as_app):
+            notebook_data.append({
+                "display_name": nb.stem.replace("_", " ").title(),
+                "html_path": str(nb.with_suffix(".html")),
+            })
+        else:
+            failed_notebooks.append(nb)
 
     logger.info(f"Successfully exported {len(notebook_data)} out of {len(notebooks)} files from {folder}")
+    if failed_notebooks:
+        failed_names = ", ".join(str(nb) for nb in failed_notebooks)
+        raise RuntimeError(f"Failed to export {len(failed_notebooks)} file(s) from {folder}: {failed_names}")
     return notebook_data
 
-def main(
-    output_dir: Union[str, Path] = "_site",
-    template: Union[str, Path] = "templates/tailwind.html.j2",
-) -> None:
+def main(output_dir: Union[str, Path] = "_site") -> None:
     """Main function to export marimo notebooks.
 
     This function:
@@ -188,7 +180,6 @@ def main(
 
     Command line arguments:
         --output-dir: Directory where the exported files will be saved (default: _site)
-        --template: Path to the template file (default: templates/index.html.j2)
 
     Returns:
         None
@@ -202,9 +193,6 @@ def main(
     # Make sure the output directory exists
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Convert template to Path if provided
-    template_file: Path = Path(template)
-    logger.info(f"Using template file: {template_file}")
 
     # Export notebooks from the notebooks/ directory
     notebooks_data = _export(Path("notebooks"), output_dir, as_app=False)
@@ -214,11 +202,10 @@ def main(
 
     # Exit if no notebooks or apps were found
     if not notebooks_data and not apps_data:
-        logger.warning("No notebooks or apps found!")
-        return
+        raise RuntimeError("No notebooks or apps found")
 
     # Generate the index.html file that lists all notebooks and apps
-    _generate_index(output_dir=output_dir, notebooks_data=notebooks_data, apps_data=apps_data, template_file=template_file)
+    _generate_index(output_dir=output_dir, notebooks_data=notebooks_data, apps_data=apps_data)
 
     logger.info(f"Build completed successfully. Output directory: {output_dir}")
 
