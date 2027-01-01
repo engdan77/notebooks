@@ -2,20 +2,20 @@
 # requires-python = ">=3.12"
 # dependencies = [
 #     "altair==6.1.0",
-#     "apple-health==2.0.0",
-#     "garminconnect==0.3.3",
-#     "ipython==9.13.0",
-#     "lxml==5.4.0",
-#     "marimo[lsp,openai]",
-#     "openai==2.33.0",
-#     "pandas==2.2.3",
-#     "persist-cache==0.4.4",
+#     "apple-health==2.0.0; sys_platform != 'emscripten'",
+#     "garminconnect==0.3.3; sys_platform != 'emscripten'",
+#     "ipython==9.13.0; sys_platform != 'emscripten'",
+#     "lxml==5.4.0; sys_platform != 'emscripten'",
+#     "marimo[lsp,openai]; sys_platform != 'emscripten'",
+#     "openai==2.33.0; sys_platform != 'emscripten'",
+#     "pandas==2.2.3; sys_platform != 'emscripten'",
+#     "persist-cache==0.4.4; sys_platform != 'emscripten'",
 #     "polars==1.29.0",
 #     "pyarrow",
-#     "pydantic-ai-slim[openai]==1.89.1",
-#     "python-dotenv==1.1.0",
-#     "requests==2.32.3",
-#     "wat==0.6.0",
+#     "pydantic-ai-slim[openai]==1.89.1; sys_platform != 'emscripten'",
+#     "python-dotenv==1.1.0; sys_platform != 'emscripten'",
+#     "requests==2.32.3; sys_platform != 'emscripten'",
+#     "wat==0.6.0; sys_platform != 'emscripten'",
 # ]
 # ///
 
@@ -88,6 +88,7 @@ def imports_and_global_funcs(logger, mo, running_locally):
     ''')
     else:
         import pyodide
+        import pyodide.http
         mo.output.append(mo.md('Kör som WASM'))
 
 
@@ -1554,9 +1555,10 @@ def import_funbeat_html_file(mo):
 
 
 @app.cell(hide_code=True)
-def funbeat_load_as_df(funbeat_html_file, mo, pl):
+def funbeat_load_as_df(funbeat_html_file, is_wasm, mo, pl):
     mo.stop(not funbeat_html_file.value)
-    import pandas as pd
+    mo.stop(is_wasm(), mo.md('Funbeat HTML-import kräver att notebooken körs lokalt'))
+    pd = __import__('pandas')
     funbeat_pd = pd.read_html(funbeat_html_file.value[0].path.as_posix()).pop()
     funbeat_df = pl.from_pandas(funbeat_pd).lazy()
     return (funbeat_df,)
