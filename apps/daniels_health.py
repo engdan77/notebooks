@@ -37,7 +37,7 @@ def _(mo):
 
     För mer detaljer gå [hit](https://github.com/engdan77/notebooks) eller för andra utvecklade projekt besök [Daniels Github](https://github.com/engdan77).
 
-    💾 Källkod: [här](https://github.com/engdan77/notebooks/blob/main/apps/daniels_health.py) (2027.1.1)
+    💾 Källkod: [här](https://github.com/engdan77/notebooks/blob/main/apps/daniels_health.py) (2027.1.2)
     ✉️ E-post: [daniel@engvalls.eu](mailto:daniel@engvalls.eu)
     """)
 
@@ -64,28 +64,18 @@ def imports_and_global_funcs(logger, mo, running_locally):
     ALTAIR_WIDTH = "container"
 
 
+    def is_mobile():
+        # Currently not working with WASM so skipping
+        try:
+            from pyodide.code import run_js
+        except ModuleNotFoundError:
+            return False
+        ug = run_js("navigator.userAgent")
+        return bool(re.match('.*?Mobile|iP(hone|od|ad)|Android|BlackBerry|IEMobile.*', ug))
+
+
     def is_wasm() -> bool:
         return "pyodide" in sys.modules
-
-
-    def is_mobile():
-        if not is_wasm():
-            return False
-        from js import navigator
-
-        user_agent = str(navigator.userAgent)
-        return bool(
-            re.search(
-                r"Mobile|iPhone|iPad|iPod|Android|BlackBerry|IEMobile",
-                user_agent,
-                re.IGNORECASE,
-            )
-        )
-
-
-    def chart_is_selected(form, chart_label):
-        selected_chart = form.value["chart_selection"]
-        return selected_chart in ("Alla grafer", chart_label)
 
     if not is_wasm():
         mo.output.append(mo.md('Kör lokalt på dator'))
@@ -148,10 +138,8 @@ def imports_and_global_funcs(logger, mo, running_locally):
     return (
         ALTAIR_WIDTH,
         alt,
-        chart_is_selected,
         datetime,
         file_exists,
-        is_mobile,
         is_wasm,
         os,
         pl,
@@ -258,35 +246,14 @@ async def define_global_vars(
 
 
 @app.cell(hide_code=True)
-def form_for_display(datetime, is_mobile, mo):
+def form_for_display(datetime, mo):
     interval_categories = {'dag': '1d', 'vecka': '1w', 'månad': '1mo', 'år': '1y'}
-    mobile = is_mobile()
-
-    chart_options = {
-        'Alla grafer': 'Alla grafer',
-        'Data över år': 'Data över år',
-        'Antal aktiviteter av typ': 'Antal aktiviteter av typ',
-        'Pulszoner och tempo': 'Pulszoner och tempo',
-        'Aktivitetsdistanser per period': 'Aktivitetsdistanser per period',
-        'Gym och löpning per period': 'Gym och löpning per period',
-        'Gång/löpsträcka per period': 'Gång/löpsträcka per period',
-        'Löprundor efter distans': 'Löprundor efter distans',
-        'Blodtryck': 'Blodtryck',
-        'Vikt och fettprocent': 'Vikt och fettprocent',
-        'Gym 1RM per månad': 'Gym 1RM per månad',
-        'Gym 1RM över tid': 'Gym 1RM över tid',
-    }
-    if mobile:
-        chart_options.pop('Alla grafer')
 
     _start_date = datetime.date(datetime.date.today().year - 3, 1, 1)
     _end_date = datetime.date.today()
-    chart_default = 'Antal aktiviteter av typ' if mobile else 'Alla grafer'
 
     form = mo.md('''
     ### Ange detaljer för statistik
-
-    Visa grafer: {chart_selection}
 
     Mellan datum: {date_range}
 
@@ -294,8 +261,7 @@ def form_for_display(datetime, is_mobile, mo):
 
     ''').batch(
         date_range=mo.ui.date_range(value=(_start_date, _end_date)),
-        interval_input=mo.ui.dropdown(interval_categories, value='månad'),
-        chart_selection=mo.ui.dropdown(chart_options, value=chart_default),
+        interval_input=mo.ui.dropdown(interval_categories, value='månad')
     )
 
     form
@@ -316,15 +282,12 @@ def select_activity_for_pulse_zones_chart(activities_dist, mo):
 def get_data_periods_gantt(
     all_apple_df,
     all_garmin_df,
-    chart_is_selected,
     end_date,
-    form,
     jefit_df,
     mo,
     pl,
     start_date,
 ):
-    mo.stop(not chart_is_selected(form, "Data över år"))
     _chosen_years = end_date.year - start_date.year
     if not _chosen_years:
         _chosen_years = 1
@@ -386,19 +349,17 @@ def load_or_empty_current_garmin_data(
 
 
 @app.cell(hide_code=True)
-def get_activities_as_chart(ALTAIR_WIDTH, alt, chart_is_selected, current_garmin_data, form, mo, pl):
+def get_activities_as_chart(ALTAIR_WIDTH, alt, current_garmin_data, pl):
     activities_dist = current_garmin_data.rename({"activityType.typeKey": 'activity'}).group_by(pl.col('activity')).agg(pl.len().alias('count')).collect()
-    if chart_is_selected(form, "Antal aktiviteter av typ"):
-        _chart = activities_dist.plot.bar(y='activity:N', x='count:Q').encode(x=alt.X('count', scale=alt.Scale(domainMin=0))).properties(height=100, title='Antal aktiviteter av typ').properties(width=ALTAIR_WIDTH).interactive(bind_x=False, bind_y=False)
-        mo.output.append(_chart)
+    _chart = activities_dist.plot.bar(y='activity:N', x='count:Q').encode(x=alt.X('count', scale=alt.Scale(domainMin=0))).properties(height=100, title='Antal aktiviteter av typ').properties(width=ALTAIR_WIDTH).interactive(bind_x=False, bind_y=False)
+
+    _chart
     return (activities_dist,)
 
 
 @app.cell(hide_code=True)
 def get_chart_zones_and_temp(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
     activity_type_form,
     alt,
     chart_data_mins_per_km,
@@ -409,7 +370,6 @@ def get_chart_zones_and_temp(
     start_date,
     to_alt_dt,
 ):
-    mo.stop(not chart_is_selected(form, "Pulszoner och tempo"))
     mo.stop(any(_ is None for _ in activity_type_form.value.values()) is True, mo.md('Välj aktivitet för zoner'))
 
     _stats = chart_data_mins_per_km.select(
@@ -439,9 +399,6 @@ def get_chart_zones_and_temp(
 @app.cell(hide_code=True)
 def get_count_distances_chart(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
-    mo,
     activity_input,
     alt,
     bar_width,
@@ -453,7 +410,6 @@ def get_count_distances_chart(
     start_date,
     to_alt_dt,
 ):
-    mo.stop(not chart_is_selected(form, "Aktivitetsdistanser per period"))
     _colors = {'<3km': 'green', 
                '3-5km': 'yellow', 
                '6-10km': 'orange', 
@@ -498,9 +454,6 @@ def get_count_distances_chart(
 @app.cell(hide_code=True)
 def count_gym_vs_running(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
-    mo,
     alt,
     bar_width,
     current_garmin_data,
@@ -512,7 +465,6 @@ def count_gym_vs_running(
     start_date,
     to_alt_dt,
 ):
-    mo.stop(not chart_is_selected(form, "Gym och löpning per period"))
     gym_count_agg_df = (
         jefit_df.with_columns(pl.col('dt').dt.truncate('1d').alias('1d_interval'))
             .group_by(pl.col('1d_interval'))
@@ -552,9 +504,6 @@ def count_gym_vs_running(
 @app.cell(hide_code=True)
 def get_walk_run_distance_chart(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
-    mo,
     alt,
     bar_width,
     end_date,
@@ -563,7 +512,6 @@ def get_walk_run_distance_chart(
     to_alt_dt,
     walk_run_df,
 ):
-    mo.stop(not chart_is_selected(form, "Gång/löpsträcka per period"))
     distance_chart = alt.Chart(walk_run_df.collect()).mark_bar(width=bar_width).encode(x=alt.X('dt_interval', title='Datum', scale=alt.Scale(domain=[to_alt_dt(start_date), to_alt_dt(end_date)])), y=alt.Y('value', title='kilometer'), color=alt.Color('type', title='Kategori')).properties(
         title=f'Antal km per {month_text}',
         width=ALTAIR_WIDTH,
@@ -573,8 +521,7 @@ def get_walk_run_distance_chart(
 
 
 @app.cell(hide_code=True)
-def chart_count_of_distances(activity_input, alt, chart_is_selected, current_garmin_data, form, mo, pl):
-    mo.stop(not chart_is_selected(form, "Löprundor efter distans"))
+def chart_count_of_distances(activity_input, alt, current_garmin_data, pl):
     df_distance_in_km = current_garmin_data.filter(pl.col('activityType.typeKey').eq(activity_input)).select('dt', (pl.col('distance')/1000).alias('distance_km'))
 
     df_distance_in_km_rounded = df_distance_in_km.with_columns(pl.col('distance_km').round())
@@ -694,8 +641,6 @@ def create_logger():
 @app.cell(hide_code=True)
 def get_median_pulse_zones_chart(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
     activity_type_form,
     alt,
     bar_width,
@@ -810,9 +755,6 @@ def _(mo):
 @app.cell(hide_code=True)
 def display_blood_pressure_chart(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
-    mo,
     alt,
     blood_pressure_agg,
     end_date,
@@ -820,7 +762,6 @@ def display_blood_pressure_chart(
     start_date,
     to_alt_dt,
 ):
-    mo.stop(not chart_is_selected(form, "Blodtryck"))
     _df = blood_pressure_agg.collect() if hasattr(blood_pressure_agg, 'collect') else blood_pressure_agg
     _base = alt.Chart(_df).mark_line(interpolate="monotone").encode(
         x=alt.X('dt_interval:T', title='Datum', scale=alt.Scale(domain=[to_alt_dt(start_date), to_alt_dt(end_date)])),
@@ -839,8 +780,6 @@ def display_blood_pressure_chart(
 @app.cell(hide_code=True)
 def display_weight_fat_plot(
     ALTAIR_WIDTH,
-    chart_is_selected,
-    form,
     alt,
     end_date,
     mo,
@@ -850,7 +789,6 @@ def display_weight_fat_plot(
     to_alt_dt,
     weight_fat_df,
 ):
-    mo.stop(not chart_is_selected(form, "Vikt och fettprocent"))
     mo.stop(None in [start_date, end_date])
 
     mo.output.append(mo.md(f'##Vikt och fett% snitt per {month_text}'))
@@ -1065,8 +1003,7 @@ def get_1rm_gym_for_all_months(exercises, jefit_df, mo, pl):
 
 
 @app.cell(hide_code=True)
-def get_bar_chart_1rm_gym_per_month(alt, chart_is_selected, exercises, form, jefit_max_rep_df, mo):
-    mo.stop(not chart_is_selected(form, "Gym 1RM per månad"))
+def get_bar_chart_1rm_gym_per_month(alt, exercises, jefit_max_rep_df, mo):
     _chart = alt.Chart(jefit_max_rep_df.collect()).mark_bar(size=5).encode(
         column=alt.Column('yearmonth(dt):O'),
         x=alt.X('excercise:N', title='Övning', sort=exercises),
@@ -1085,8 +1022,6 @@ def get_bar_chart_1rm_gym_per_month(alt, chart_is_selected, exercises, form, jef
 def present_selectable_1rm_line_chart(
     ALTAIR_WIDTH,
     alt,
-    chart_is_selected,
-    form,
     jefit_max_rep_df,
     mo,
     pl,
@@ -1135,12 +1070,9 @@ def present_selectable_1rm_line_chart(
     # Use Marimo to select from ti
     selection = mo.ui.altair_chart(jefit_chart + _max_benchpress + _max_curl, chart_selection=False, legend_selection=False)
 
-    if chart_is_selected(form, "Gym 1RM över tid"):
-        mo.output.append(mo.md('### 1RM (max vikt för 1 rep) för gym övningar'))
-        mo.output.append(mo.md('Välj period för mer detaljer'))
-        mo.output.append(selection)
-    else:
-        selection = None
+    mo.output.append(mo.md('### 1RM (max vikt för 1 rep) för gym övningar'))
+    mo.output.append(mo.md('Välj period för mer detaljer'))
+    mo.output.append(selection)
     return (selection,)
 
 
@@ -1152,7 +1084,6 @@ def display_detailed_table_selected_1rm_period(
     pl,
     selection,
 ):
-    mo.stop(selection is None)
     jefit_start_ts = jefit_end_ts = 0
 
     def ts_to_iso(ts: int):
@@ -1624,10 +1555,9 @@ def import_funbeat_html_file(mo):
 
 
 @app.cell(hide_code=True)
-def funbeat_load_as_df(funbeat_html_file, is_wasm, mo, pl):
+def funbeat_load_as_df(funbeat_html_file, mo, pl):
     mo.stop(not funbeat_html_file.value)
-    mo.stop(is_wasm(), mo.md('Funbeat HTML-import kräver att notebooken körs lokalt'))
-    pd = __import__('pandas')
+    import pandas as pd
     funbeat_pd = pd.read_html(funbeat_html_file.value[0].path.as_posix()).pop()
     funbeat_df = pl.from_pandas(funbeat_pd).lazy()
     return (funbeat_df,)
