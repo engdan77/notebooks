@@ -21,7 +21,7 @@
 
 import marimo
 
-__generated_with = "0.23.16"
+__generated_with = "0.26.1"
 app = marimo.App(
     width="columns",
     layout_file="layouts/daniels_health.grid.json",
@@ -37,10 +37,9 @@ def _(mo):
 
     För mer detaljer gå [hit](https://github.com/engdan77/notebooks) eller för andra utvecklade projekt besök [Daniels Github](https://github.com/engdan77).
 
-    💾 Källkod: [här](https://github.com/engdan77/notebooks/blob/main/apps/daniels_health.py) (2026.7.1)
+    💾 Källkod: [här](https://github.com/engdan77/notebooks/blob/main/apps/daniels_health.py) (2027.1.1)
     ✉️ E-post: [daniel@engvalls.eu](mailto:daniel@engvalls.eu)
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -62,7 +61,7 @@ def imports_and_global_funcs(logger, mo, running_locally):
     from pyarrow import parquet as pq
     import re
 
-    ALTAIR_WIDTH = 900
+    ALTAIR_WIDTH = "container"
 
 
     def is_mobile():
@@ -139,7 +138,6 @@ def imports_and_global_funcs(logger, mo, running_locally):
         alt,
         datetime,
         file_exists,
-        is_mobile,
         is_wasm,
         os,
         pl,
@@ -197,14 +195,52 @@ def define_relevant_columns(mo):
 
 
 @app.cell(hide_code=True)
-def define_global_vars(mo):
+async def define_global_vars(
+    file_exists,
+    mo,
+    pl,
+    read_df,
+    relevant_apple_colums,
+    relevant_garmin_colums,
+):
     garmin_file = mo.notebook_location() / 'public' / 'all_health_garmin.parquet'
     mo.output.append(mo.md(f'Garmin fil att använda `{garmin_file}`'))
     apple_file = mo.notebook_location() / 'public' / 'apple_health.parquet'
     mo.output.append(mo.md(f'Apple Hälsa fil att använda `{apple_file}`'))
     jefit_file = mo.notebook_location() / 'public' / 'jefit_health.parquet'
     mo.output.append(mo.md(f'Jefit (Gym) Hälsa fil att använda `{jefit_file}`'))
-    return apple_file, garmin_file, jefit_file
+
+    # Load source data and stable metadata once; date controls only re-filter frames.
+    if file_exists(garmin_file):
+        all_garmin_df = await read_df(garmin_file)
+        garmin_stats = all_garmin_df.select(
+            min_dt=pl.col('dt').min(),
+            max_dt=pl.col('dt').max(),
+            count=pl.len()
+        ).collect()
+    else:
+        all_garmin_df = pl.DataFrame({k: [] for k in relevant_garmin_colums}).lazy()
+        garmin_stats = None
+
+    if file_exists(apple_file):
+        all_apple_df = await read_df(apple_file)
+        apple_stats = all_apple_df.select(
+            min_dt=pl.col('dt').min(),
+            max_dt=pl.col('dt').max(),
+            count=pl.len()
+        ).collect()
+    else:
+        all_apple_df = pl.DataFrame({k: [] for k in relevant_apple_colums}).lazy()
+        apple_stats = None
+    return (
+        all_apple_df,
+        all_garmin_df,
+        apple_file,
+        apple_stats,
+        garmin_file,
+        garmin_stats,
+        jefit_file,
+    )
 
 
 @app.cell(hide_code=True)
@@ -275,7 +311,6 @@ def get_data_periods_gantt(
         Gym: {_jefit_start}, {_jefit_years}y
     '''
     mo.mermaid(_gantt)
-    return
 
 
 @app.cell(hide_code=True)
@@ -288,45 +323,27 @@ def set_month_text(interval_categories, interval_input, mo):
 
 
 @app.cell(hide_code=True)
-async def load_or_empty_current_garmin_data(
+def load_or_empty_current_garmin_data(
+    all_garmin_df,
     end_date,
     file_exists,
     garmin_file,
-    is_mobile,
-    logger,
+    garmin_stats,
     mo,
     pl,
-    read_df,
-    relevant_garmin_colums,
     start_date,
 ):
     if file_exists(garmin_file):
-        if is_mobile():
-            _m = 'Du kör från en mobil med begränsat minne, kör Chrome från dator.'
-            logger.warning(_m)
-            mo.stop(True, 'Du kör från en mobil med begränsat minne, kör Chrome från dator.')
-        else:
-            logger.info('You are running WASM from a computer browser')
-        _df = await read_df(garmin_file)
-        all_garmin_df = _df
-        current_garmin_data = _df.filter(pl.col('dt').is_between(start_date, end_date))
+        current_garmin_data = all_garmin_df.filter(pl.col('dt').is_between(start_date, end_date))
 
-        # Collect only necessary stats for display
-        _stats = _df.select(
-            min_dt=pl.col('dt').min(),
-            max_dt=pl.col('dt').max(),
-            count=pl.len()
-        ).collect()
+        _min_dt = garmin_stats.get_column('min_dt')[0]
+        _max_dt = garmin_stats.get_column('max_dt')[0]
+        _count = garmin_stats.get_column('count')[0]
 
-        _min_dt = _stats.get_column('min_dt')[0]
-        _max_dt = _stats.get_column('max_dt')[0]
-        _count = _stats.get_column('count')[0]
-
-        mo.output.append(mo.Html(f'''<u><b>Garmin data</b/></u>Period: {_min_dt:%Y-%m-%d} - {_max_dt:%Y-%m-%d} [{_count} rader]</br>''')) 
+        mo.output.append(mo.Html(f'''<u><b>Garmin data</b/></u>Period: {_min_dt:%Y-%m-%d} - {_max_dt:%Y-%m-%d} [{_count} rader]</br>'''))
     else:
-        current_garmin_data = pl.DataFrame({k: [] for k in relevant_garmin_colums}).lazy()
-        all_garmin_df = current_garmin_data
-    return all_garmin_df, current_garmin_data
+        current_garmin_data = all_garmin_df
+    return (current_garmin_data,)
 
 
 @app.cell(hide_code=True)
@@ -375,7 +392,6 @@ def get_chart_zones_and_temp(
 
     )
     interval_median_zones_chart & median_km_per_hour_chart
-    return
 
 
 @app.cell(hide_code=True)
@@ -431,7 +447,6 @@ def get_count_distances_chart(
     )
 
     chart_activity_distances.interactive()
-    return
 
 
 @app.cell(hide_code=True)
@@ -482,7 +497,6 @@ def count_gym_vs_running(
         )
 
     chart_count_activities
-    return
 
 
 @app.cell(hide_code=True)
@@ -502,7 +516,6 @@ def get_walk_run_distance_chart(
         height=300
     )
     distance_chart
-    return
 
 
 @app.cell(hide_code=True)
@@ -513,7 +526,6 @@ def chart_count_of_distances(activity_input, alt, current_garmin_data, pl):
     df_grouped_ = df_distance_in_km_rounded.group_by(pl.col('distance_km')).agg(pl.len().alias('count')).sort(by='distance_km').collect()
 
     alt.Chart(df_grouped_).mark_bar(size=20).encode(x=alt.X('distance_km:N', title='Kilometer'), y=alt.Y('count:Q', title='Antal')).properties(height=200, title='Antal löprundor grupperade på längd i kilometer')
-    return
 
 
 @app.cell(hide_code=True)
@@ -535,7 +547,6 @@ def get_records_tempo(df_activity_tempo, is_wasm, mo, pl):
 
     mo.output.append(mo.md('## Rekord hastighet för 6 km'))
     mo.output.append(_table)
-    return
 
 
 @app.cell(hide_code=True)
@@ -550,7 +561,6 @@ def get_records_distance(current_garmin_data, is_wasm, mo, pl):
         _t = mo.plain(_longest_activities_df)
 
     mo.output.append(_t)
-    return
 
 
 @app.cell(hide_code=True)
@@ -560,7 +570,6 @@ def explore_garmin_dataset(current_garmin_data, is_wasm, mo):
         mo.plain(_df)
     else:
         mo.ui.dataframe(_df, page_size=10)
-    return
 
 
 @app.cell(hide_code=True)
@@ -727,7 +736,6 @@ def display_gym_records(
         mo.output.append(mo.plain(fastest_6km_runs))
     else:
         mo.output.append(mo.md('Ingen'))
-    return
 
 
 @app.cell
@@ -740,7 +748,6 @@ def _(mo):
     mo.md(r"""
     ## Generell hälso information
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -766,7 +773,6 @@ def display_blood_pressure_chart(
     _sys = _base.encode(y=alt.Y('bloodpressuresystolic:Q', title='Sys'), color=alt.value('red'))
 
     _base + _dia + _sys
-    return
 
 
 @app.cell(hide_code=True)
@@ -804,7 +810,6 @@ def display_weight_fat_plot(
     # 2nd axis added
     _chart = alt.layer(_weight, _fat).resolve_scale(y='independent')
     mo.output.append(_chart)
-    return
 
 
 @app.cell(hide_code=True)
@@ -823,7 +828,6 @@ def display_blood_pressure_records(
     mo.output.append(mo.plain(blood_pressure_agg.select(pl.col('dt_interval').alias('datum'), pl.col('bloodpressuresystolic').round(1), pl.col('bloodpressurediastolic').round(1)).sort(by='bloodpressurediastolic', descending=False).limit(5)))
 
     mo.output.append(mo.md('_**Tips:** För mer exakta värden ändra till `gruppera per = dag` och en snävare `period`_'))
-    return
 
 
 @app.cell(hide_code=True)
@@ -855,63 +859,40 @@ def _():
 
 
 @app.cell(hide_code=True)
-async def load_apple_df(
+def load_apple_df(
+    all_apple_df,
     apple_file,
+    apple_stats,
     end_date,
     file_exists,
-    is_mobile,
-    is_wasm,
-    logger,
     mo,
     pl,
-    read_df,
-    relevant_apple_colums,
     start_date,
 ):
     if file_exists(apple_file):
-        if is_wasm():
-            if is_mobile():
-                _m = 'Du kör från en mobil med begränsat minne, kör Chrome från dator.'
-                logger.warning(_m)
-                mo.stop(True, 'Du kör från en mobil med begränsat minne, kör Chrome från dator.')
-            else:
-                logger.info('You are running WASM from a computer browser')
-            all_apple_df = await read_df(apple_file)
-        else:
-            all_apple_df = pl.scan_parquet(apple_file)
-
         _df = all_apple_df.filter(pl.col('dt').is_between(start_date, end_date))
 
-        # Collect only necessary stats for display
-        _stats = all_apple_df.select(
-            min_dt=pl.col('dt').min(),
-            max_dt=pl.col('dt').max(),
-            count=pl.len()
-        ).collect()
-
-        _min_dt = _stats.get_column('min_dt')[0]
-        _max_dt = _stats.get_column('max_dt')[0]
-        _count = _stats.get_column('count')[0]
+        _min_dt = apple_stats.get_column('min_dt')[0]
+        _max_dt = apple_stats.get_column('max_dt')[0]
+        _count = apple_stats.get_column('count')[0]
 
         mo.output.append(mo.Html(f'''<u><b>Apple Hälsa data</b/></u>Period: {_min_dt:%Y-%m-%d} - {_max_dt:%Y-%m-%d} [{_count} rader]</br>'''))
     else:
-        _df = pl.DataFrame({k: [] for k in relevant_apple_colums}).lazy()
-        all_apple_df = _df
+        _df = all_apple_df
 
     apple_df = _df
-    return all_apple_df, apple_df
+    return (apple_df,)
 
 
 @app.cell(hide_code=True)
-def display_apple_df(apple_df, is_wasm, mo):
-    # apple_df = pl.DataFrame(apple_data).with_columns(dt=pl.col('date').str.to_date())
-    mo.output.append(mo.md(f'## Utforska all Apple Hälsa data'))
-    _df = apple_df.collect()
-    if not is_wasm():
-        mo.output.append(mo.ui.dataframe(_df))
-    else:
-        mo.output.append(mo.plain(_df))
-    return
+def display_apple_df(mo):
+    mo.output.append(mo.md('## Utforska Apple Hälsa data'))
+    show_apple_data = mo.ui.checkbox(
+        label='Visa en förhandsvisning (högst 500 rader)',
+        value=False,
+    )
+    mo.output.append(show_apple_data)
+    return (show_apple_data,)
 
 
 @app.cell(hide_code=True)
@@ -925,9 +906,14 @@ def get_weight_fat_df_from_apple_df(apple_df, interval_input, mo, pl):
 
 
 @app.cell(hide_code=True)
-def display_apple_health_metrics():
-    # apple_df.select('metric').unique()
-    return
+def display_apple_health_metrics(apple_df, is_wasm, mo, show_apple_data):
+    if show_apple_data.value:
+        _preview = apple_df.limit(500).collect()
+        mo.output.append(mo.md('Visar högst 500 rader från vald period.'))
+        if not is_wasm():
+            mo.output.append(mo.ui.dataframe(_preview, page_size=25, show_column_summaries=False))
+        else:
+            mo.output.append(mo.plain(_preview))
 
 
 @app.cell(hide_code=True)
@@ -946,7 +932,6 @@ def _(mo):
     mo.md(r"""
     ## Gym övningar
     """)
-    return
 
 
 @app.cell
@@ -973,7 +958,6 @@ async def read_jefit_df(file_exists, jefit_file, mo, pl, read_df):
 def present_count_of_gym_excercises(jefit_df, mo):
     mo.output.append(mo.md('### Antal övningar över hela perioden'))
     mo.output.append(jefit_df.group_by('excercise').len().sort(by='len', descending=True).rename({'excercise': 'Övning', 'len': 'Antal'}).collect())
-    return
 
 
 @app.cell(hide_code=True)
@@ -997,7 +981,6 @@ def gym_1rm_wide_form(jefit_df, pl):
 
     jefit_max_excercise_df = jefit_rep_max_df.lazy().group_by_dynamic('dt', every='1mo').agg(pl.exclude('dt').max()).collect()
     jefit_max_excercise_df
-    return
 
 
 @app.cell(hide_code=True)
@@ -1031,7 +1014,6 @@ def get_bar_chart_1rm_gym_per_month(alt, exercises, jefit_max_rep_df, mo):
 
     mo.output.append(mo.md('### Gym övningar 1RM per månad'))
     mo.output.append(_chart)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1116,7 +1098,6 @@ def display_detailed_table_selected_1rm_period(
     mo.stop(jefit_start_ts == 0, mo.md('Markera en period i gym grafen för mer detaljer'))
     mo.output.append(mo.md('### Vald gym period'))
     mo.output.append(jefit_df.filter(pl.col('dt').is_between(ts_to_iso(jefit_start_ts), ts_to_iso(jefit_end_ts))).collect())
-    return
 
 
 @app.cell(hide_code=True)
@@ -1125,7 +1106,6 @@ def display_gym_records_list(jefit_df, mo, pl):
         mo.output.append(mo.md(f'### 💪🏻🎖️ Max vikt för {e}'))
         max_excercise_rep= jefit_df.with_columns(rep_max=pl.col('rep_max').round(0)).filter(pl.col('excercise') == e).sort(by='rep_max', descending=True).limit(n=5).collect()
         mo.output.append(max_excercise_rep)
-    return
 
 
 @app.cell
@@ -1420,7 +1400,6 @@ async def get_garmin_df_and_filter(
         logger.info('Building empty Garmin {garmin_file}')
         all_garmin_data = garmin_activities.lazy()
     all_garmin_data.collect().write_parquet(garmin_file)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1435,7 +1414,6 @@ async def display_garmin_df_if_it_exists(
     _df = await read_df(garmin_file)
     mo.output.append(mo.md('### Data från Garmin'))
     mo.output.append(_df.collect())
-    return
 
 
 @app.cell(hide_code=True)
@@ -1549,7 +1527,6 @@ async def process_apple_health_data(
         _all_apple_data = _df
 
     _all_apple_data.sort(by='dt').collect().write_parquet(apple_file)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1559,7 +1536,6 @@ async def count_apple_health_size(apple_file, file_exists, mo, pl, read_df):
         _df = await read_df(apple_file)
         _count = _df.select(pl.len()).collect().item()
     mo.md(f'Antal Apple Hälsa datapunkter tillänglig {_count}')
-    return
 
 
 @app.cell(column=5, hide_code=True)
@@ -1567,7 +1543,6 @@ def funbeat_import_info(mo):
     mo.md(r"""
     ### Import av HTML (Funbeat) och uppdatera Garmin dataset med detta
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1628,7 +1603,6 @@ def funbeat_filter_non_relevant_data(garmin_with_funbeat, pl):
 @app.cell(hide_code=True)
 def funbeat_save_to_garmin_file(garmin_file, garmin_with_funbeat_fix_dist):
     garmin_with_funbeat_fix_dist.collect().write_parquet(garmin_file)
-    return
 
 
 @app.cell(column=6, hide_code=True)
@@ -1664,7 +1638,6 @@ def jefit_intro(mo):
     ]
     ```
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1698,7 +1671,6 @@ def jefit_merge_with_existing(
     else:
         merged_jefit = jefit_raw_df
         merged_jefit.collect().write_parquet(jefit_file)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1711,7 +1683,6 @@ def display_info_jefit_csv(mo):
     mo.md(r"""
     ### Import av Jefit Export (gym) data via CSV
     """)
-    return
 
 
 @app.cell(hide_code=True)
@@ -1774,7 +1745,6 @@ def save_jefit_csv_to_file(
         mo.output.append(f'Sparade data till {jefit_file}')
     else:
         _merged_jefit_with_imported_df.collect().write_parquet(jefit_file)
-    return
 
 
 if __name__ == "__main__":
