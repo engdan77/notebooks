@@ -40,6 +40,10 @@ jobs:
           uv run .github/scripts/build.py  # This script exports all notebooks to the _site directory
           test -f _site/index.html
           test -f _site/apps/daniels_health.html
+          test -f _site/apps/daniels_health_desktop.html
+          test -f _site/apps/daniels_health_mobile.html
+          test -f _site/apps/daniels_health_mobile.js
+          test -s _site/apps/daniels_health_mobile.json
           tree _site                       # Display the exported files
     
       # Upload the generated site as an artifact for the deploy job

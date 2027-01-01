@@ -20,6 +20,7 @@ The exported files will be placed in the specified output directory (default: _s
 # ///
 
 import html
+import shutil
 import subprocess
 from typing import List, Union
 from pathlib import Path
@@ -170,6 +171,64 @@ def _export(folder: Path, output_dir: Path, as_app: bool=False) -> List[dict]:
         raise RuntimeError(f"Failed to export {len(failed_notebooks)} file(s) from {folder}: {failed_names}")
     return notebook_data
 
+
+def _build_health_pages(output_dir: Path) -> None:
+    """Generate the data-only mobile viewer and route desktop users to WASM."""
+    repo_root = Path(__file__).resolve().parents[2]
+    app_source = repo_root / "apps"
+    app_output = output_dir.resolve() / "apps"
+    wasm_page = app_output / "daniels_health.html"
+    desktop_page = app_output / "daniels_health_desktop.html"
+
+    if not wasm_page.is_file():
+        raise RuntimeError(f"Expected exported notebook at {wasm_page}")
+
+    wasm_page.replace(desktop_page)
+    mobile_data = app_output / "daniels_health_mobile.json"
+    generator = repo_root / "scripts" / "generate_mobile_health_data.py"
+    subprocess.run(
+        [
+            "uv",
+            "run",
+            "--script",
+            str(generator),
+            "--output",
+            str(mobile_data),
+        ],
+        cwd=repo_root,
+        check=True,
+        text=True,
+    )
+    for filename in ("daniels_health_mobile.html", "daniels_health_mobile.js"):
+        shutil.copyfile(app_source / filename, app_output / filename)
+
+    router = """<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daniels hälsostatistik</title>
+</head>
+<body>
+  <p>Öppnar rätt version av hälsostatistiken …</p>
+  <noscript>
+    <p><a href="./daniels_health_mobile.html">Mobilvy</a></p>
+    <p><a href="./daniels_health_desktop.html">Interaktiv notebook</a></p>
+  </noscript>
+  <script>
+    const ua = navigator.userAgent || "";
+    const touchIpad = /Macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+    const mobile = /iPhone|iPad|iPod|Android|Mobile|IEMobile|BlackBerry/i.test(ua) || touchIpad;
+    const target = mobile ? "daniels_health_mobile.html" : "daniels_health_desktop.html";
+    window.location.replace(new URL(target, window.location.href).href);
+  </script>
+</body>
+</html>
+"""
+    (app_output / "daniels_health.html").write_text(router, encoding="utf-8")
+    logger.info(f"Generated lightweight mobile health page in {app_output}")
+
+
 def main(output_dir: Union[str, Path] = "_site") -> None:
     """Main function to export marimo notebooks.
 
@@ -199,6 +258,9 @@ def main(output_dir: Union[str, Path] = "_site") -> None:
 
     # Export apps from the apps/ directory
     apps_data = _export(Path("apps"), output_dir, as_app=True)
+
+    if any(entry["html_path"] == "apps/daniels_health.html" for entry in apps_data):
+        _build_health_pages(output_dir)
 
     # Exit if no notebooks or apps were found
     if not notebooks_data and not apps_data:

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>Daniels hälsostatistik – mobil</title>
+  <style>
+    :root { color-scheme: light; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #17212b; background: #f5f7fa; }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 760px; padding: max(16px, env(safe-area-inset-top)) 14px max(28px, env(safe-area-inset-bottom)); }
+    header, main, footer { background: #fff; border: 1px solid #d8e0e8; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+    h1 { font-size: 1.35rem; margin: 0 0 6px; }
+    h2 { font-size: 1.12rem; margin: 0 0 12px; }
+    p { line-height: 1.45; }
+    .muted { color: #546170; font-size: .88rem; }
+    .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    label { display: block; font-size: .88rem; font-weight: 600; }
+    label.wide { grid-column: 1 / -1; }
+    select, input { display: block; width: 100%; min-height: 42px; margin-top: 5px; padding: 8px; border: 1px solid #aab7c4; border-radius: 8px; background: #fff; color: inherit; font: inherit; }
+    select:focus, input:focus, a:focus { outline: 3px solid #8bbcf4; outline-offset: 2px; }
+    #activity-control[hidden] { display: none; }
+    #chart-area { min-height: 220px; }
+    .chart-title { font-size: 1rem; font-weight: 700; margin: 4px 0 8px; }
+    .chart-panel + .chart-panel { margin-top: 18px; border-top: 1px solid #d8e0e8; padding-top: 12px; }
+    .chart-note { font-size: .82rem; color: #586777; margin: 8px 0 0; }
+    svg { display: block; width: 100%; height: auto; overflow: visible; }
+    svg text { font-family: inherit; fill: #344252; font-size: 11px; }
+    .grid-line { stroke: #dfe5eb; stroke-width: 1; }
+    .axis-line { stroke: #8090a0; stroke-width: 1; }
+    .series-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-top: 8px; font-size: .8rem; }
+    .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+    .legend-dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    .error { color: #9e1c1c; background: #fff0f0; padding: 12px; border-radius: 8px; }
+    a { color: #075bb5; }
+    footer { font-size: .9rem; }
+    @media (max-width: 420px) {
+      body { padding-left: 10px; padding-right: 10px; }
+      header, main, footer { padding: 13px; }
+      .controls { gap: 10px; }
+      svg text { font-size: 10px; }
+    }
+  </style>
+  <script defer src="./daniels_health_mobile.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Daniels hälsostatistik 📈</h1>
+    <p class="muted">Mobil vy med förberäknade diagram. Python och Parquet laddas inte på telefonen.</p>
+    <p id="source-summary" class="muted">Hämtar diagramdata …</p>
+  </header>
+  <main>
+    <div class="controls">
+      <label class="wide" for="chart-select">Visa diagram
+        <select id="chart-select">
+          <option value="timeline">Data över år</option>
+          <option value="activity-counts" selected>Antal aktiviteter av typ</option>
+          <option value="pulse-tempo">Pulszoner och tempo</option>
+          <option value="distance-counts">Aktivitetsdistanser per period</option>
+          <option value="gym-running-counts">Gym och löpning per period</option>
+          <option value="walk-run-distance">Gång/löpsträcka per period</option>
+          <option value="distance-histogram">Löprundor efter distans</option>
+          <option value="blood-pressure">Blodtryck</option>
+          <option value="weight-fat">Vikt och fettprocent</option>
+          <option value="gym-1rm-monthly">Gym 1RM per månad</option>
+          <option value="gym-1rm-trend">Gym 1RM över tid</option>
+        </select>
+      </label>
+      <label for="start-date">Från
+        <input id="start-date" type="date">
+      </label>
+      <label for="end-date">Till
+        <input id="end-date" type="date">
+      </label>
+      <label for="interval-select">Gruppera per
+        <select id="interval-select">
+          <option value="day">dag</option>
+          <option value="week">vecka</option>
+          <option value="month" selected>månad</option>
+          <option value="year">år</option>
+        </select>
+      </label>
+      <label id="activity-control" for="activity-select" hidden>Aktivitet
+        <select id="activity-select"></select>
+      </label>
+    </div>
+  </main>
+  <main id="chart-area" aria-live="polite">
+    <p class="muted">Läser in förberäknade diagramdata …</p>
+  </main>
+  <footer>
+    <a href="./daniels_health_desktop.html">Öppna den interaktiva notebooken</a>
+    <p class="muted">Diagrammen väljs och filtreras på telefonen. Beräkningarna gjordes vid publicering.</p>
+  </footer>
+</body>
+</html>
